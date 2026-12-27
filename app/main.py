@@ -4,12 +4,13 @@ from fastapi import FastAPI
 
 from app.api.routes import api_router, health
 from app.core.config import settings
+from app.db.session import init_db
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Initialize required runtime directories on application startup."""
-    settings.upload_dir.mkdir(parents=True, exist_ok=True)
+    """Ensure the audio_assets table exists when DATABASE_URL is configured."""
+    init_db()
     yield
 
 

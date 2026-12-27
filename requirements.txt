@@ -49,6 +49,9 @@ jq
 fastapi
 uvicorn[standard]
 python-multipart
+boto3
+sqlalchemy
+psycopg[binary]
 
 # Frontend HTTP client
 requests
