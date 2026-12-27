@@ -44,3 +44,11 @@ langchain_postgres
 
 #json loader 
 jq
+
+# Backend (FastAPI)
+fastapi
+uvicorn[standard]
+python-multipart
+
+# Frontend HTTP client
+requests
