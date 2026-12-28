@@ -5,10 +5,11 @@ from pathlib import Path
 import uuid
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.db.models import AudioAsset
+from app.db.models import AudioAsset, IngestionJob, IngestionJobStatus
 from app.schemas.upload import (
     UploadAbortRequest,
     UploadCompleteRequest,
@@ -61,6 +62,19 @@ def _compute_part_size(total_bytes: int, configured_part_size: int) -> int:
     """Compute a valid S3 part size (>= 5 MB and <= 10,000 parts)."""
     min_required = math.ceil(total_bytes / MAX_S3_PARTS)
     return max(configured_part_size, MIN_S3_PART_SIZE_BYTES, min_required)
+
+
+def _get_job_by_location(
+    db: Session,
+    bucket_name: str,
+    storage_path: str,
+) -> IngestionJob | None:
+    """Look up the ingestion job associated with a bucket and object key."""
+    stmt = select(IngestionJob).where(
+        IngestionJob.bucket_name == bucket_name,
+        IngestionJob.storage_path == storage_path,
+    )
+    return db.scalar(stmt)
 
 
 def _get_asset_or_404(db: Session, asset_id: uuid.UUID) -> AudioAsset:
@@ -157,26 +171,33 @@ def complete_upload(
 ) -> AudioAsset:
     """Finalize S3 upload (if multipart), verify object size, and mark asset uploaded."""
     asset = _get_asset_or_404(db, asset_id)
+
     if asset.status == "aborted":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot complete an aborted upload.",
         )
 
-    if payload.upload_id:
-        if not payload.parts:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Multipart completion requires uploaded part ETags.",
+    try:
+        if payload.upload_id:
+            if not payload.parts:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Multipart completion requires uploaded part ETags.",
+                )
+            s3_client.complete_multipart_upload(
+                bucket=asset.bucket_name,
+                key=asset.object_key,
+                upload_id=payload.upload_id,
+                parts=payload.parts,
             )
-        s3_client.complete_multipart_upload(
-            bucket=asset.bucket_name,
-            key=asset.object_key,
-            upload_id=payload.upload_id,
-            parts=payload.parts,
-        )
 
-    head = s3_client.head_object(bucket=asset.bucket_name, key=asset.object_key)
+        head = s3_client.head_object(bucket=asset.bucket_name, key=asset.object_key)
+    except Exception:
+        asset.status = "failed"
+        db.commit()
+        raise
+
     actual_size = int(head["ContentLength"])
     asset.actual_size_bytes = actual_size
 
@@ -184,17 +205,28 @@ def complete_upload(
         asset.checksum = payload.checksum
 
     if actual_size != asset.expected_size_bytes:
+        detail = (
+            f"Uploaded size mismatch: expected {asset.expected_size_bytes} bytes, "
+            f"got {actual_size} bytes."
+        )
         asset.status = "failed"
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Uploaded size mismatch: expected {asset.expected_size_bytes} bytes, "
-                f"got {actual_size} bytes."
-            ),
+            detail=detail,
         )
 
     asset.status = "uploaded"
+    if _get_job_by_location(db, asset.bucket_name, asset.object_key) is None:
+        db.add(
+            IngestionJob(
+                file_name=asset.original_filename,
+                bucket_name=asset.bucket_name,
+                storage_path=asset.object_key,
+                language=payload.language,
+                status=IngestionJobStatus.PENDING.value,
+            )
+        )
     db.commit()
     db.refresh(asset)
     return asset
@@ -232,3 +264,31 @@ def abort_upload(
 def get_audio_asset(db: Session, asset_id: uuid.UUID) -> AudioAsset:
     """Retrieve an audio_assets record by ID."""
     return _get_asset_or_404(db, asset_id)
+
+
+def get_ingestion_job(db: Session, job_id: uuid.UUID) -> IngestionJob:
+    """Retrieve an ingestion_jobs record by ID or raise HTTP 404."""
+    job = db.get(IngestionJob, job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Ingestion job '{job_id}' not found.",
+        )
+    return job
+
+
+def list_ingestion_jobs(
+    db: Session,
+    status_filter: IngestionJobStatus | None = None,
+    limit: int = 50,
+) -> list[IngestionJob]:
+    """List ingestion_jobs ordered newest-first, optionally filtered by status."""
+    stmt = select(IngestionJob).order_by(IngestionJob.created_at.desc()).limit(limit)
+    if status_filter is not None:
+        stmt = (
+            select(IngestionJob)
+            .where(IngestionJob.status == status_filter.value)
+            .order_by(IngestionJob.created_at.desc())
+            .limit(limit)
+        )
+    return list(db.scalars(stmt).all())

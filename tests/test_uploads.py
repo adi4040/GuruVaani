@@ -1,5 +1,6 @@
 from io import BytesIO
 import unittest
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -7,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import Settings, get_settings
-from app.db.models import AudioAsset, Base
+from app.db.models import AudioAsset, Base, IngestionJob, IngestionJobStatus
 from app.db.session import get_db
 from app.main import app
 from app.schemas.upload import CompletedPart, UploadPartURL
@@ -114,6 +115,11 @@ class UploadFlowTests(unittest.TestCase):
         self.assertIsNone(data["upload_id"])
         self.assertEqual(data["parts"], [])
 
+        # Job is not created until upload completes
+        pre_jobs = self.client.get("/api/v1/ingestion-jobs")
+        self.assertEqual(pre_jobs.status_code, 200)
+        self.assertEqual(pre_jobs.json(), [])
+
         self.fake_s3.next_head_size = size
         complete_resp = self.client.post(
             f"/api/v1/uploads/{data['asset_id']}/complete",
@@ -124,6 +130,21 @@ class UploadFlowTests(unittest.TestCase):
         self.assertEqual(asset["status"], "uploaded")
         self.assertEqual(asset["actual_size_bytes"], size)
         self.assertEqual(asset["checksum"], "abc123")
+
+        jobs_after = self.client.get(f"/api/v1/ingestion-jobs?status={IngestionJobStatus.PENDING.value}")
+        self.assertEqual(jobs_after.status_code, 200)
+        self.assertEqual(len(jobs_after.json()), 1)
+        job = jobs_after.json()[0]
+        self.assertEqual(job["status"], "PENDING")
+        self.assertEqual(job["file_name"], "lecture.mp3")
+        self.assertEqual(job["bucket_name"], data["bucket_name"])
+        self.assertEqual(job["storage_path"], data["object_key"])
+        self.assertEqual(job["language"], "hi")
+        self.assertIsNone(job["error_message"])
+
+        job_by_id = self.client.get(f"/api/v1/ingestion-jobs/{job['id']}")
+        self.assertEqual(job_by_id.status_code, 200)
+        self.assertEqual(job_by_id.json()["id"], job["id"])
 
     def test_above_25mb_uses_multipart_upload_and_completes(self) -> None:
         size = 25 * 1024 * 1024 + 1
@@ -146,11 +167,17 @@ class UploadFlowTests(unittest.TestCase):
         self.fake_s3.next_head_size = size
         complete_resp = self.client.post(
             f"/api/v1/uploads/{data['asset_id']}/complete",
-            json={"upload_id": data["upload_id"], "parts": parts},
+            json={"upload_id": data["upload_id"], "parts": parts, "language": "en"},
         )
         self.assertEqual(complete_resp.status_code, 200)
         self.assertEqual(complete_resp.json()["status"], "uploaded")
         self.assertEqual(len(self.fake_s3.completed_calls), 1)
+
+        jobs_after = self.client.get(f"/api/v1/ingestion-jobs?status={IngestionJobStatus.PENDING.value}")
+        self.assertEqual(len(jobs_after.json()), 1)
+        self.assertEqual(jobs_after.json()[0]["bucket_name"], data["bucket_name"])
+        self.assertEqual(jobs_after.json()[0]["storage_path"], data["object_key"])
+        self.assertEqual(jobs_after.json()[0]["language"], "en")
 
     def test_size_mismatch_marks_asset_failed(self) -> None:
         init_resp = self.client.post(
@@ -172,6 +199,10 @@ class UploadFlowTests(unittest.TestCase):
         self.assertEqual(get_resp.json()["status"], "failed")
         self.assertEqual(get_resp.json()["actual_size_bytes"], 512)
 
+        list_resp = self.client.get("/api/v1/ingestion-jobs")
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(list_resp.json(), [])
+
     def test_abort_marks_asset_aborted_and_calls_s3(self) -> None:
         size = 120 * 1024 * 1024
         init_resp = self.client.post(
@@ -190,6 +221,10 @@ class UploadFlowTests(unittest.TestCase):
         self.assertEqual(abort_resp.status_code, 200)
         self.assertEqual(abort_resp.json()["status"], "aborted")
         self.assertEqual(len(self.fake_s3.aborted_calls), 1)
+
+        list_resp = self.client.get("/api/v1/ingestion-jobs")
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(list_resp.json(), [])
 
     def test_direct_abort_logs_reason_and_marks_aborted(self) -> None:
         init_resp = self.client.post(
@@ -245,6 +280,7 @@ class UploadFlowTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 400)
         with self.SessionLocal() as db:
             self.assertEqual(db.query(AudioAsset).count(), 0)
+            self.assertEqual(db.query(IngestionJob).count(), 0)
 
     def test_progress_file_reader_reports_length_and_progress(self) -> None:
         from frontend.app import ProgressFileReader
@@ -256,6 +292,28 @@ class UploadFlowTests(unittest.TestCase):
         self.assertEqual(reader.read(4), b"abcd")
         self.assertEqual(reader.read(6), b"efghij")
         self.assertEqual(updates, [(4, 10), (10, 10)])
+
+    def test_fetch_uploaded_documents_returns_jobs_and_handles_errors(self) -> None:
+        from frontend.app import _fetch_uploaded_documents
+
+        mock_resp = Mock(ok=True)
+        mock_resp.json.return_value = [{"id": "1", "file_name": "a.wav", "status": "PENDING"}]
+        with patch("frontend.app.requests.get", return_value=mock_resp) as mock_get:
+            docs, err = _fetch_uploaded_documents("http://127.0.0.1:8000", status_filter="PENDING")
+        self.assertIsNone(err)
+        self.assertEqual(len(docs), 1)
+        mock_get.assert_called_once_with(
+            "http://127.0.0.1:8000/api/v1/ingestion-jobs",
+            params={"limit": 50, "status": "PENDING"},
+            timeout=5,
+        )
+
+        import requests as req
+
+        with patch("frontend.app.requests.get", side_effect=req.RequestException("refused")):
+            docs_err, err_msg = _fetch_uploaded_documents("http://127.0.0.1:8000", status_filter="All")
+        self.assertEqual(docs_err, [])
+        self.assertIn("Backend unreachable", err_msg)
 
 
 if __name__ == "__main__":

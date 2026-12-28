@@ -47,6 +47,7 @@ class UploadCompleteRequest(BaseModel):
     upload_id: str | None = None
     parts: list[CompletedPart] = Field(default_factory=list)
     checksum: str | None = None
+    language: str = Field(default="hi", min_length=1)
 
 
 class UploadAbortRequest(BaseModel):
@@ -70,5 +71,21 @@ class AudioAssetResponse(BaseModel):
     actual_size_bytes: int | None = None
     checksum: str | None = None
     status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class IngestionJobResponse(BaseModel):
+    """Serialized ingestion_jobs database record."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    file_name: str
+    bucket_name: str
+    storage_path: str
+    language: str
+    status: str
+    error_message: str | None = None
     created_at: datetime
     updated_at: datetime
