@@ -22,6 +22,13 @@ JOB_STATUS_BADGES = {
     "TRANSCRIBED": "🟢",
     "FAILED": "🔴",
 }
+ASSET_STATUS_BADGES = {
+    "UPLOADED": "🟡",
+    "INGESTED": "🔵",
+    "INDEXING": "🟣",
+    "INDEXED": "🟢",
+    "FAILED": "🔴",
+}
 
 
 class ProgressFileReader:
@@ -176,6 +183,37 @@ def _fetch_uploaded_documents(
         return [], f"Backend unreachable: {exc}"
 
 
+def _fetch_audio_assets(
+    backend_url: str,
+    limit: int = 200,
+) -> tuple[list[dict], str | None]:
+    """Fetch audio asset metadata and indexing statuses from the backend API."""
+    try:
+        resp = requests.get(f"{backend_url}/api/v1/uploads", params={"limit": limit}, timeout=5)
+        if not resp.ok:
+            return [], f"Failed to load asset statuses ({resp.status_code}): {_extract_error_detail(resp)}"
+        return resp.json(), None
+    except requests.RequestException as exc:
+        return [], f"Backend unreachable: {exc}"
+
+
+def _trigger_asset_indexing(
+    backend_url: str,
+    asset_id: str,
+) -> tuple[dict | None, str | None]:
+    """Trigger indexing for an ingested audio asset via the backend API."""
+    try:
+        resp = requests.post(
+            f"{backend_url}/api/v1/uploads/{asset_id}/index",
+            timeout=600,
+        )
+        if not resp.ok:
+            return None, f"Indexing failed ({resp.status_code}): {_extract_error_detail(resp)}"
+        return resp.json(), None
+    except requests.RequestException as exc:
+        return None, f"Backend unreachable: {exc}"
+
+
 def _format_timestamp(iso_ts: str | None) -> str:
     """Format an ISO timestamp string for display."""
     if not iso_ts:
@@ -301,9 +339,26 @@ def _render_upload_page(backend_url: str, compute_checksum: bool) -> None:
         st.error(f"Upload failed: {exc}")
 
 
+def _can_index_document(doc: dict, asset: dict | None) -> bool:
+    """Return True when a transcribed document has an indexable linked audio asset."""
+    if not asset:
+        return False
+    job_status = (doc.get("status") or "").upper()
+    asset_status = (asset.get("status") or "").upper()
+    return job_status == "TRANSCRIBED" and asset_status not in {"INDEXING", "INDEXED"}
+
+
 def _render_uploaded_documents_page(backend_url: str) -> None:
-    """Render the uploaded documents list and their ingestion status."""
+    """Render the uploaded documents list, ingestion/indexing statuses, and Index trigger."""
     st.subheader("Documents Uploaded")
+
+    feedback = st.session_state.pop("index_feedback", None)
+    if feedback:
+        level, msg = feedback
+        if level == "success":
+            st.success(msg)
+        else:
+            st.error(msg)
 
     col_filter, col_btn = st.columns([4, 1])
     with col_filter:
@@ -322,6 +377,14 @@ def _render_uploaded_documents_page(backend_url: str) -> None:
         st.warning(err)
         return
 
+    assets, assets_err = _fetch_audio_assets(backend_url)
+    if assets_err:
+        st.caption(f"Asset indexing status unavailable: {assets_err}")
+    assets_by_location = {
+        (asset.get("bucket_name"), asset.get("object_key")): asset
+        for asset in assets
+    }
+
     if not docs:
         st.info("No uploaded documents found.")
         return
@@ -330,20 +393,89 @@ def _render_uploaded_documents_page(backend_url: str) -> None:
     for doc in docs:
         status_val = doc.get("status", "UNKNOWN")
         badge = JOB_STATUS_BADGES.get(status_val, "⚪")
-        title = f"{badge} {doc.get('file_name', 'Unnamed')} — {status_val}"
-        with st.expander(title, expanded=False):
+        asset = assets_by_location.get((doc.get("bucket_name"), doc.get("storage_path")))
+        asset_status = asset.get("status") if asset else None
+        asset_suffix = f" | Asset: {asset_status}" if asset_status else ""
+        title = f"{badge} {doc.get('file_name', 'Unnamed')} — {status_val}{asset_suffix}"
+        can_index = _can_index_document(doc, asset)
+        with st.expander(title, expanded=can_index):
             col1, col2 = st.columns(2)
             with col1:
-                st.markdown(f"**Status:** `{status_val}`")
+                st.markdown(f"**Ingestion Status:** `{status_val}`")
+                if asset_status:
+                    asset_badge = ASSET_STATUS_BADGES.get(asset_status.upper(), "⚪")
+                    st.markdown(f"**Asset Status:** {asset_badge} `{asset_status}`")
                 st.markdown(f"**Language:** `{doc.get('language', '-')}`")
                 st.markdown(f"**Bucket:** `{doc.get('bucket_name', '-')}`")
             with col2:
                 st.markdown(f"**Uploaded:** {_format_timestamp(doc.get('created_at'))}")
                 st.markdown(f"**Updated:** {_format_timestamp(doc.get('updated_at'))}")
                 st.markdown(f"**Job ID:** `{doc.get('id', '-')}`")
+                if asset:
+                    st.markdown(f"**Asset ID:** `{asset.get('id', '-')}`")
             st.markdown(f"**Storage Path:** `{doc.get('storage_path', '-')}`")
             if doc.get("error_message"):
                 st.error(doc["error_message"])
+
+            if can_index and asset:
+                if st.button("Index", key=f"index_{asset['id']}", type="primary"):
+                    with st.spinner(f"Indexing {doc.get('file_name', 'document')}..."):
+                        updated_asset, index_err = _trigger_asset_indexing(
+                            backend_url,
+                            str(asset["id"]),
+                        )
+                    if index_err:
+                        st.session_state["index_feedback"] = ("error", index_err)
+                    else:
+                        new_status = (updated_asset or {}).get("status", "INDEXED")
+                        st.session_state["index_feedback"] = (
+                            "success",
+                            f"Indexed '{doc.get('file_name', 'document')}' (status: {new_status}).",
+                        )
+                    st.rerun()
+
+
+def _render_ask_page(backend_url: str) -> None:
+    """Render the GuruVaani RAG question-answering page."""
+    st.subheader("Ask GuruVaani")
+    question = st.text_area("Your question", placeholder="What is Swamiji talking about?")
+    col_lang, col_k = st.columns(2)
+    with col_lang:
+        language = st.selectbox("Filter language", options=["All", "hi", "en", "gu", "mr", "sa"])
+    with col_k:
+        k = st.slider("Context chunks", min_value=1, max_value=10, value=3)
+
+    if not st.button("Ask", type="primary"):
+        return
+    if not question.strip():
+        st.warning("Enter a question.")
+        return
+
+    payload = {
+        "question": question.strip(),
+        "k": k,
+        "language": None if language == "All" else language,
+    }
+
+    try:
+        resp = requests.post(
+            f"{backend_url}/api/v1/rag/query",
+            json=payload,
+            timeout=120,
+        )
+        if not resp.ok:
+            st.error(f"Query failed ({resp.status_code}): {_extract_error_detail(resp)}")
+            return
+        data = resp.json()
+        st.markdown(data["answer"])
+        if data.get("doc_id") is not None:
+            st.caption(
+                f"Citation: {data.get('file') or '-'} | "
+                f"{data.get('language') or '-'} | "
+                f"{data.get('start_sec')}s - {data.get('end_sec')}s"
+            )
+    except requests.RequestException as exc:
+        st.error(f"Backend unreachable: {exc}")
 
 
 def main() -> None:
@@ -374,6 +506,15 @@ def main() -> None:
                 st.session_state["active_page"] = "documents"
                 st.rerun()
 
+        if st.button(
+            "Ask GuruVaani",
+            type="primary" if st.session_state["active_page"] == "ask" else "secondary",
+            use_container_width=True,
+        ):
+            if st.session_state["active_page"] != "ask":
+                st.session_state["active_page"] = "ask"
+                st.rerun()
+
         st.divider()
         st.header("Backend Settings")
         backend_url = st.text_input("FastAPI URL", value=DEFAULT_BACKEND_URL).rstrip("/")
@@ -386,7 +527,9 @@ def main() -> None:
             except requests.RequestException as exc:
                 st.error(f"Backend unreachable: {exc}")
 
-    if st.session_state["active_page"] == "documents":
+    if st.session_state["active_page"] == "ask":
+        _render_ask_page(backend_url)
+    elif st.session_state["active_page"] == "documents":
         _render_uploaded_documents_page(backend_url)
     else:
         _render_upload_page(backend_url, compute_checksum)

@@ -78,6 +78,8 @@ class IngestionJob(Base):
         nullable=False,
         default=IngestionJobStatus.PENDING.value,
     )
+    checkpoint_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcript_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

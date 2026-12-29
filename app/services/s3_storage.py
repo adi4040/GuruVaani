@@ -187,6 +187,55 @@ class SupabaseS3Client:
                 detail=f"Failed to verify uploaded object: {exc}",
             ) from exc
 
+    def get_object_bytes(self, bucket: str, key: str) -> bytes:
+        """Download raw object bytes from S3."""
+        client = self._get_client()
+        try:
+            response = client.get_object(Bucket=bucket, Key=key)
+            return response["Body"].read()
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code in {"404", "NoSuchKey", "NotFound"}:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Transcript object not found in storage.",
+                ) from exc
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to download transcript: {exc}",
+            ) from exc
+        except BotoCoreError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to download transcript: {exc}",
+            ) from exc
+
+    def find_latest_object_key(
+        self,
+        bucket: str,
+        prefix: str,
+        suffix: str = "/transcript.json",
+    ) -> str | None:
+        """Return the most recently modified object key matching prefix and suffix."""
+        client = self._get_client()
+        try:
+            paginator = client.get_paginator("list_objects_v2")
+            matches: list[dict[str, Any]] = []
+            for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+                for obj in page.get("Contents", []):
+                    key = obj.get("Key", "")
+                    if key.endswith(suffix) or key == suffix.lstrip("/"):
+                        matches.append(obj)
+            if not matches:
+                return None
+            latest = max(matches, key=lambda obj: obj.get("LastModified") or "")
+            return latest.get("Key")
+        except (BotoCoreError, ClientError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to list transcript objects: {exc}",
+            ) from exc
+
 
 @lru_cache(maxsize=1)
 def get_s3_client() -> SupabaseS3Client:

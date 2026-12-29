@@ -5,7 +5,7 @@ from pathlib import Path
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -172,7 +172,7 @@ def complete_upload(
     """Finalize S3 upload (if multipart), verify object size, and mark asset uploaded."""
     asset = _get_asset_or_404(db, asset_id)
 
-    if asset.status == "aborted":
+    if asset.status.lower() == "aborted":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot complete an aborted upload.",
@@ -264,6 +264,23 @@ def abort_upload(
 def get_audio_asset(db: Session, asset_id: uuid.UUID) -> AudioAsset:
     """Retrieve an audio_assets record by ID."""
     return _get_asset_or_404(db, asset_id)
+
+
+def list_audio_assets(
+    db: Session,
+    status_filter: str | None = None,
+    limit: int = 50,
+) -> list[AudioAsset]:
+    """List audio_assets ordered newest-first, optionally filtered case-insensitively by status."""
+    stmt = select(AudioAsset).order_by(AudioAsset.created_at.desc()).limit(limit)
+    if status_filter is not None:
+        stmt = (
+            select(AudioAsset)
+            .where(func.lower(AudioAsset.status) == status_filter.lower())
+            .order_by(AudioAsset.created_at.desc())
+            .limit(limit)
+        )
+    return list(db.scalars(stmt).all())
 
 
 def get_ingestion_job(db: Session, job_id: uuid.UUID) -> IngestionJob:
