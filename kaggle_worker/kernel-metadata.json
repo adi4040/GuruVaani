@@ -1,0 +1,19 @@
+{
+  "id": "adi7070/final-guruvaani",
+  "id_no": 156033793,
+  "title": "final_guruVaani",
+  "code_file": "final-guruvaani.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [],
+  "dataset_sources": [],
+  "kernel_sources": [],
+  "competition_sources": [],
+  "model_sources": [],
+  "docker_image": "",
+  "machine_shape": "None"
+}
