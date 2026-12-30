@@ -5,9 +5,6 @@ class RagQueryRequest(BaseModel):
     """Payload for querying indexed discourse transcripts via RAG."""
 
     question: str = Field(..., min_length=1, max_length=2000)
-    k: int | None = Field(default=None, ge=1, le=10)
-    language: str | None = None
-    file: str | None = None
 
     @field_validator("question")
     @classmethod
@@ -18,12 +15,19 @@ class RagQueryRequest(BaseModel):
         return stripped
 
 
-class RagQueryResponse(BaseModel):
-    """Structured RAG answer with optional source chunk citation."""
+class RagSourceCitation(BaseModel):
+    """Summary and source citation metadata for one retrieved chunk."""
 
-    answer: str
-    doc_id: int | None = None
+    doc_id: int
+    summary: str
     file: str | None = None
     language: str | None = None
     start_sec: float | None = None
     end_sec: float | None = None
+
+
+class RagQueryResponse(BaseModel):
+    """Structured RAG response containing up to 3 cited source summaries."""
+
+    answer: str | None = None
+    sources: list[RagSourceCitation] = Field(default_factory=list, max_length=3)

@@ -7,7 +7,15 @@ from langchain_core.runnables import RunnableLambda
 
 from app.core.config import Settings, get_settings
 from app.main import app
-from app.services.rag import Summary, answer_question, retrieve_documents
+from app.services.rag import (
+    LlmRagOutput,
+    RagAnswer,
+    SourceCitation,
+    SourceSummary,
+    answer_question,
+    mapping_meta_with_llmresponse,
+    retrieve_documents,
+)
 
 
 class FakeSearchVectorStore:
@@ -15,15 +23,15 @@ class FakeSearchVectorStore:
 
     def __init__(self, docs: list[Document]) -> None:
         self.docs = docs
-        self.calls: list[tuple[str, int, dict | None]] = []
+        self.calls: list[tuple[str, int]] = []
 
-    def similarity_search(self, query: str, k: int = 3, filter: dict | None = None):
-        self.calls.append((query, k, filter))
+    def similarity_search(self, query: str, k: int = 3):
+        self.calls.append((query, k))
         return self.docs
 
 
 class RagTests(unittest.TestCase):
-    """Tests for RAG retrieval filtering, structured citation mapping, and API validation."""
+    """Tests for multi-source RAG retrieval, citation mapping, API validation, and UI helpers."""
 
     def setUp(self) -> None:
         self.test_settings = Settings(
@@ -37,7 +45,7 @@ class RagTests(unittest.TestCase):
     def tearDown(self) -> None:
         app.dependency_overrides.clear()
 
-    def test_retrieve_documents_passes_optional_filters(self) -> None:
+    def test_retrieve_documents_uses_configured_top_k(self) -> None:
         sample_doc = Document(
             page_content="Swamiji speaks about dhyan.",
             metadata={"file": "a.mp3", "language": "hi", "start_sec": 12.5, "end_sec": 45.0},
@@ -45,26 +53,12 @@ class RagTests(unittest.TestCase):
         fake_store = FakeSearchVectorStore([sample_doc])
 
         with patch("app.services.rag.get_vector_store", return_value=fake_store):
-            docs_unfiltered = retrieve_documents("dhyan", k=4, settings=self.test_settings)
-            docs_filtered = retrieve_documents(
-                "dhyan",
-                k=2,
-                settings=self.test_settings,
-                language="hi",
-                file="a.mp3",
-            )
+            docs = retrieve_documents("dhyan", settings=self.test_settings)
 
-        self.assertEqual(len(docs_unfiltered), 1)
-        self.assertEqual(len(docs_filtered), 1)
-        self.assertEqual(
-            fake_store.calls,
-            [
-                ("dhyan", 4, None),
-                ("dhyan", 2, {"language": "hi", "file": "a.mp3"}),
-            ],
-        )
+        self.assertEqual(len(docs), 1)
+        self.assertEqual(fake_store.calls, [("dhyan", 3)])
 
-    def test_answer_question_maps_doc_id_to_citation_metadata(self) -> None:
+    def test_answer_question_maps_multiple_doc_ids_to_citation_metadata(self) -> None:
         docs = [
             Document(
                 page_content="First chunk",
@@ -74,10 +68,19 @@ class RagTests(unittest.TestCase):
                 page_content="Second chunk about gurukrupa medium.",
                 metadata={"file": "second.mp3", "language": "mr", "start_sec": 55.2, "end_sec": 92.4},
             ),
+            Document(
+                page_content="Third chunk about meditation.",
+                metadata={"file": "third.mp3", "language": "hi", "start_sec": 100.0, "end_sec": 145.5},
+            ),
         ]
         fake_store = FakeSearchVectorStore(docs)
         fake_llm = RunnableLambda(
-            lambda _: Summary(doc_id=2, summary="Swamiji says .. gurukrupa medium is selfless service.")
+            lambda _: LlmRagOutput(
+                sources=[
+                    SourceSummary(doc_id=2, summary="Swamiji says .. gurukrupa medium is selfless service."),
+                    SourceSummary(doc_id=3, summary="Swamiji says .. meditation deepens devotion."),
+                ]
+            )
         )
 
         with (
@@ -86,15 +89,59 @@ class RagTests(unittest.TestCase):
         ):
             result = answer_question("What is gurukrupa medium?", settings=self.test_settings)
 
-        self.assertEqual(result.doc_id, 2)
-        self.assertEqual(result.summary, "Swamiji says .. gurukrupa medium is selfless service.")
-        self.assertEqual(result.file, "second.mp3")
-        self.assertEqual(result.language, "mr")
-        self.assertEqual(result.start_sec, 55.2)
-        self.assertEqual(result.end_sec, 92.4)
+        self.assertIsNone(result.answer)
+        self.assertEqual(len(result.sources), 2)
+        self.assertEqual(
+            result.sources[0],
+            SourceCitation(
+                doc_id=2,
+                summary="Swamiji says .. gurukrupa medium is selfless service.",
+                file="second.mp3",
+                language="mr",
+                start_sec=55.2,
+                end_sec=92.4,
+            ),
+        )
+        self.assertEqual(
+            result.sources[1],
+            SourceCitation(
+                doc_id=3,
+                summary="Swamiji says .. meditation deepens devotion.",
+                file="third.mp3",
+                language="hi",
+                start_sec=100.0,
+                end_sec=145.5,
+            ),
+        )
 
-    def test_idk_response_has_no_timestamps_when_no_chunk_matches(self) -> None:
-        # Case 1: retrieval returns empty list
+    def test_mapping_caps_at_three_deduplicates_and_filters_invalid_sources(self) -> None:
+        metadata = [
+            {"doc_id": 1, "file": "f1.mp3", "language": "hi", "start_sec": 0.0, "end_sec": 10.0},
+            {"doc_id": 2, "file": "f2.mp3", "language": "hi", "start_sec": 10.0, "end_sec": 20.0},
+            {"doc_id": 3, "file": "f3.mp3", "language": "hi", "start_sec": 20.0, "end_sec": 30.0},
+            {"doc_id": 4, "file": "f4.mp3", "language": "hi", "start_sec": 30.0, "end_sec": 40.0},
+        ]
+        # Construct bypassing Pydantic max_length to verify runtime cap enforcement
+        raw_output = LlmRagOutput.model_construct(
+            sources=[
+                SourceSummary(doc_id=99, summary="Swamiji says .. nonexistent."),
+                SourceSummary(doc_id=1, summary="IDK"),
+                SourceSummary(doc_id=1, summary="   "),
+                SourceSummary(doc_id=1, summary="Swamiji says .. one."),
+                SourceSummary(doc_id=1, summary="Swamiji says .. duplicate one."),
+                SourceSummary(doc_id=2, summary="Swamiji says .. two."),
+                SourceSummary(doc_id=3, summary="Swamiji says .. three."),
+                SourceSummary(doc_id=4, summary="Swamiji says .. four."),
+            ]
+        )
+
+        result = mapping_meta_with_llmresponse({"response": raw_output, "metadata": metadata})
+        self.assertIsNone(result.answer)
+        self.assertEqual([s.doc_id for s in result.sources], [1, 2, 3])
+        self.assertEqual([s.file for s in result.sources], ["f1.mp3", "f2.mp3", "f3.mp3"])
+
+    def test_idk_response_when_empty_retrieval_or_all_sources_invalid(self) -> None:
+        # Case 1: retrieval returns empty list -> LLM is never called
         empty_store = FakeSearchVectorStore([])
         with (
             patch("app.services.rag.get_vector_store", return_value=empty_store),
@@ -102,12 +149,10 @@ class RagTests(unittest.TestCase):
         ):
             result_empty = answer_question("Unrelated question?", settings=self.test_settings)
         mock_llm.assert_not_called()
-        self.assertEqual(result_empty.summary, "IDK")
-        self.assertIsNone(result_empty.doc_id)
-        self.assertIsNone(result_empty.start_sec)
-        self.assertIsNone(result_empty.end_sec)
+        self.assertEqual(result_empty.answer, "IDK")
+        self.assertEqual(result_empty.sources, [])
 
-        # Case 2: retrieval finds chunks, but LLM decides context does not answer -> IDK
+        # Case 2: retrieval finds chunks, but LLM returns only invalid/empty/IDK entries
         docs = [
             Document(
                 page_content="Unrelated transcript text.",
@@ -115,18 +160,22 @@ class RagTests(unittest.TestCase):
             ),
         ]
         non_empty_store = FakeSearchVectorStore(docs)
-        idk_llm = RunnableLambda(lambda _: Summary(doc_id=1, summary="IDK"))
+        idk_llm = RunnableLambda(
+            lambda _: LlmRagOutput(
+                sources=[
+                    SourceSummary(doc_id=1, summary="IDK"),
+                    SourceSummary(doc_id=42, summary="Swamiji says .. hallucinated doc."),
+                ]
+            )
+        )
         with (
             patch("app.services.rag.get_vector_store", return_value=non_empty_store),
             patch("app.services.rag.get_structured_model", return_value=idk_llm),
         ):
             result_idk = answer_question("What is quantum physics?", settings=self.test_settings)
 
-        self.assertEqual(result_idk.summary, "IDK")
-        self.assertIsNone(result_idk.doc_id)
-        self.assertIsNone(result_idk.file)
-        self.assertIsNone(result_idk.start_sec)
-        self.assertIsNone(result_idk.end_sec)
+        self.assertEqual(result_idk.answer, "IDK")
+        self.assertEqual(result_idk.sources, [])
 
     def test_rag_query_endpoint_validation_and_response(self) -> None:
         empty_resp = self.client.post("/api/v1/rag/query", json={"question": ""})
@@ -135,44 +184,61 @@ class RagTests(unittest.TestCase):
         blank_resp = self.client.post("/api/v1/rag/query", json={"question": "   "})
         self.assertEqual(blank_resp.status_code, 422)
 
-        low_k_resp = self.client.post("/api/v1/rag/query", json={"question": "Hello?", "k": 0})
-        self.assertEqual(low_k_resp.status_code, 422)
-
-        high_k_resp = self.client.post("/api/v1/rag/query", json={"question": "Hello?", "k": 11})
-        self.assertEqual(high_k_resp.status_code, 422)
-
-        mocked_summary = Summary(
-            doc_id=1,
-            summary="Swamiji says .. meditation connects the soul.",
-            file="discourse.mp3",
-            language="hi",
-            start_sec=10.5,
-            end_sec=42.0,
+        mocked_answer = RagAnswer(
+            answer=None,
+            sources=[
+                SourceCitation(
+                    doc_id=1,
+                    summary="Swamiji says .. meditation connects the soul.",
+                    file="discourse.mp3",
+                    language="hi",
+                    start_sec=10.5,
+                    end_sec=42.0,
+                ),
+                SourceCitation(
+                    doc_id=2,
+                    summary="Swamiji says .. selfless service purifies the mind.",
+                    file="discourse2.mp3",
+                    language="mr",
+                    start_sec=75.0,
+                    end_sec=130.0,
+                ),
+            ],
         )
-        with patch("app.api.routes.rag.answer_question", return_value=mocked_summary) as mock_ans:
+        with patch("app.api.routes.rag.answer_question", return_value=mocked_answer) as mock_ans:
             ok_resp = self.client.post(
                 "/api/v1/rag/query",
-                json={"question": "What does Swamiji say about meditation?", "k": 5, "language": "hi"},
+                json={"question": "What does Swamiji say about meditation?"},
             )
 
         self.assertEqual(ok_resp.status_code, 200)
         self.assertEqual(
             ok_resp.json(),
             {
-                "answer": "Swamiji says .. meditation connects the soul.",
-                "doc_id": 1,
-                "file": "discourse.mp3",
-                "language": "hi",
-                "start_sec": 10.5,
-                "end_sec": 42.0,
+                "answer": None,
+                "sources": [
+                    {
+                        "doc_id": 1,
+                        "summary": "Swamiji says .. meditation connects the soul.",
+                        "file": "discourse.mp3",
+                        "language": "hi",
+                        "start_sec": 10.5,
+                        "end_sec": 42.0,
+                    },
+                    {
+                        "doc_id": 2,
+                        "summary": "Swamiji says .. selfless service purifies the mind.",
+                        "file": "discourse2.mp3",
+                        "language": "mr",
+                        "start_sec": 75.0,
+                        "end_sec": 130.0,
+                    },
+                ],
             },
         )
         mock_ans.assert_called_once_with(
             question="What does Swamiji say about meditation?",
             settings=self.test_settings,
-            k=5,
-            language="hi",
-            file=None,
         )
 
     def test_rag_query_endpoint_sanitizes_provider_errors(self) -> None:
@@ -217,6 +283,21 @@ class RagTests(unittest.TestCase):
         self.assertFalse(_can_index_document({"status": "TRANSCRIBED"}, {"id": "1", "status": "INDEXED"}))
         self.assertFalse(_can_index_document({"status": "PENDING"}, {"id": "1", "status": "uploaded"}))
         self.assertFalse(_can_index_document({"status": "TRANSCRIBED"}, None))
+
+    def test_format_citation_timing(self) -> None:
+        from frontend.app import _format_citation_timing
+
+        self.assertEqual(_format_citation_timing(None, None), "-")
+        self.assertEqual(_format_citation_timing(65.0, None), "01:05 - ?")
+        self.assertEqual(_format_citation_timing(None, 125.0), "? - 02:05")
+        self.assertEqual(
+            _format_citation_timing(2.46, 71.88),
+            "00:02 - 01:12 (duration: 69.4s)",
+        )
+        self.assertEqual(
+            _format_citation_timing(3599.0, 3665.0),
+            "59:59 - 1:01:05 (duration: 66.0s)",
+        )
 
 
 if __name__ == "__main__":

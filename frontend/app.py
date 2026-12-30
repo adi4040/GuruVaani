@@ -435,15 +435,34 @@ def _render_uploaded_documents_page(backend_url: str) -> None:
                     st.rerun()
 
 
+def _format_seconds(seconds: float) -> str:
+    """Format seconds as MM:SS (or H:MM:SS for durations >= 1 hour)."""
+    total_seconds = max(0, int(round(seconds)))
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def _format_citation_timing(start_sec: float | None, end_sec: float | None) -> str:
+    """Format source citation timestamp range and computed clip duration."""
+    if start_sec is None and end_sec is None:
+        return "-"
+    if start_sec is None:
+        return f"? - {_format_seconds(float(end_sec))}"
+    if end_sec is None:
+        return f"{_format_seconds(float(start_sec))} - ?"
+    start_val = float(start_sec)
+    end_val = float(end_sec)
+    duration = max(0.0, end_val - start_val)
+    return f"{_format_seconds(start_val)} - {_format_seconds(end_val)} (duration: {duration:.1f}s)"
+
+
 def _render_ask_page(backend_url: str) -> None:
     """Render the GuruVaani RAG question-answering page."""
     st.subheader("Ask GuruVaani")
     question = st.text_area("Your question", placeholder="What is Swamiji talking about?")
-    col_lang, col_k = st.columns(2)
-    with col_lang:
-        language = st.selectbox("Filter language", options=["All", "hi", "en", "gu", "mr", "sa"])
-    with col_k:
-        k = st.slider("Context chunks", min_value=1, max_value=10, value=3)
 
     if not st.button("Ask", type="primary"):
         return
@@ -453,8 +472,6 @@ def _render_ask_page(backend_url: str) -> None:
 
     payload = {
         "question": question.strip(),
-        "k": k,
-        "language": None if language == "All" else language,
     }
 
     try:
@@ -467,13 +484,25 @@ def _render_ask_page(backend_url: str) -> None:
             st.error(f"Query failed ({resp.status_code}): {_extract_error_detail(resp)}")
             return
         data = resp.json()
-        st.markdown(data["answer"])
-        if data.get("doc_id") is not None:
-            st.caption(
-                f"Citation: {data.get('file') or '-'} | "
-                f"{data.get('language') or '-'} | "
-                f"{data.get('start_sec')}s - {data.get('end_sec')}s"
-            )
+        sources = data.get("sources") or []
+        if not sources:
+            st.info(data.get("answer") or "IDK")
+            return
+
+        st.caption(f"Found {len(sources)} source reference(s)")
+        for idx, source in enumerate(sources, start=1):
+            with st.container(border=True):
+                st.markdown(f"**Source {idx}**")
+                st.markdown(source.get("summary", ""))
+                timing = _format_citation_timing(
+                    source.get("start_sec"),
+                    source.get("end_sec"),
+                )
+                st.caption(
+                    f"Citation: {source.get('file') or '-'} | "
+                    f"{source.get('language') or '-'} | "
+                    f"{timing}"
+                )
     except requests.RequestException as exc:
         st.error(f"Backend unreachable: {exc}")
 
