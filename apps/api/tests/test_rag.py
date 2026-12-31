@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
@@ -246,58 +246,6 @@ class RagTests(unittest.TestCase):
             resp = self.client.post("/api/v1/rag/query", json={"question": "Test?"})
         self.assertEqual(resp.status_code, 502)
         self.assertNotIn("secret", resp.json()["detail"])
-
-    def test_frontend_asset_and_index_helpers(self) -> None:
-        from frontend.app import _fetch_audio_assets, _trigger_asset_indexing
-
-        mock_get_resp = Mock(ok=True)
-        mock_get_resp.json.return_value = [{"id": "asset-1", "status": "INGESTED"}]
-        with patch("frontend.app.requests.get", return_value=mock_get_resp) as mock_get:
-            assets, err = _fetch_audio_assets("http://127.0.0.1:8000")
-        self.assertIsNone(err)
-        self.assertEqual(assets, [{"id": "asset-1", "status": "INGESTED"}])
-        mock_get.assert_called_once_with(
-            "http://127.0.0.1:8000/api/v1/uploads",
-            params={"limit": 200},
-            timeout=5,
-        )
-
-        mock_post_resp = Mock(ok=True)
-        mock_post_resp.json.return_value = {"id": "asset-1", "status": "INDEXED"}
-        with patch("frontend.app.requests.post", return_value=mock_post_resp) as mock_post:
-            updated, post_err = _trigger_asset_indexing("http://127.0.0.1:8000", "asset-1")
-        self.assertIsNone(post_err)
-        self.assertEqual(updated["status"], "INDEXED")
-        mock_post.assert_called_once_with(
-            "http://127.0.0.1:8000/api/v1/uploads/asset-1/index",
-            timeout=600,
-        )
-
-    def test_can_index_document_requires_transcribed_and_not_indexed(self) -> None:
-        from frontend.app import _can_index_document
-
-        self.assertTrue(_can_index_document({"status": "TRANSCRIBED"}, {"id": "1", "status": "uploaded"}))
-        self.assertTrue(_can_index_document({"status": "TRANSCRIBED"}, {"id": "1", "status": "INGESTED"}))
-        self.assertTrue(_can_index_document({"status": "TRANSCRIBED"}, {"id": "1", "status": "FAILED"}))
-        self.assertFalse(_can_index_document({"status": "TRANSCRIBED"}, {"id": "1", "status": "INDEXING"}))
-        self.assertFalse(_can_index_document({"status": "TRANSCRIBED"}, {"id": "1", "status": "INDEXED"}))
-        self.assertFalse(_can_index_document({"status": "PENDING"}, {"id": "1", "status": "uploaded"}))
-        self.assertFalse(_can_index_document({"status": "TRANSCRIBED"}, None))
-
-    def test_format_citation_timing(self) -> None:
-        from frontend.app import _format_citation_timing
-
-        self.assertEqual(_format_citation_timing(None, None), "-")
-        self.assertEqual(_format_citation_timing(65.0, None), "01:05 - ?")
-        self.assertEqual(_format_citation_timing(None, 125.0), "? - 02:05")
-        self.assertEqual(
-            _format_citation_timing(2.46, 71.88),
-            "00:02 - 01:12 (duration: 69.4s)",
-        )
-        self.assertEqual(
-            _format_citation_timing(3599.0, 3665.0),
-            "59:59 - 1:01:05 (duration: 66.0s)",
-        )
 
 
 if __name__ == "__main__":

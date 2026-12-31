@@ -1,6 +1,4 @@
-from io import BytesIO
 import unittest
-from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -282,38 +280,16 @@ class UploadFlowTests(unittest.TestCase):
             self.assertEqual(db.query(AudioAsset).count(), 0)
             self.assertEqual(db.query(IngestionJob).count(), 0)
 
-    def test_progress_file_reader_reports_length_and_progress(self) -> None:
-        from frontend.app import ProgressFileReader
-
-        updates: list[tuple[int, int]] = []
-        buf = BytesIO(b"abcdefghij")
-        reader = ProgressFileReader(buf, 10, lambda sent, total: updates.append((sent, total)))
-        self.assertEqual(len(reader), 10)
-        self.assertEqual(reader.read(4), b"abcd")
-        self.assertEqual(reader.read(6), b"efghij")
-        self.assertEqual(updates, [(4, 10), (10, 10)])
-
-    def test_fetch_uploaded_documents_returns_jobs_and_handles_errors(self) -> None:
-        from frontend.app import _fetch_uploaded_documents
-
-        mock_resp = Mock(ok=True)
-        mock_resp.json.return_value = [{"id": "1", "file_name": "a.wav", "status": "PENDING"}]
-        with patch("frontend.app.requests.get", return_value=mock_resp) as mock_get:
-            docs, err = _fetch_uploaded_documents("http://127.0.0.1:8000", status_filter="PENDING")
-        self.assertIsNone(err)
-        self.assertEqual(len(docs), 1)
-        mock_get.assert_called_once_with(
-            "http://127.0.0.1:8000/api/v1/ingestion-jobs",
-            params={"limit": 50, "status": "PENDING"},
-            timeout=5,
+    def test_cors_allows_configured_web_origin(self) -> None:
+        resp = self.client.options(
+            "/api/v1/uploads",
+            headers={
+                "Origin": "http://localhost:3000",
+                "Access-Control-Request-Method": "GET",
+            },
         )
-
-        import requests as req
-
-        with patch("frontend.app.requests.get", side_effect=req.RequestException("refused")):
-            docs_err, err_msg = _fetch_uploaded_documents("http://127.0.0.1:8000", status_filter="All")
-        self.assertEqual(docs_err, [])
-        self.assertIn("Backend unreachable", err_msg)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.headers.get("access-control-allow-origin"), "http://localhost:3000")
 
 
 if __name__ == "__main__":

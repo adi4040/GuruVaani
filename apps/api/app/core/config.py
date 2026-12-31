@@ -1,9 +1,21 @@
 from dataclasses import dataclass, field
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
+_ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
+_API_ENV = Path(__file__).resolve().parents[2] / ".env"
+if _ROOT_ENV.exists():
+    load_dotenv(_ROOT_ENV)
+if _API_ENV.exists():
+    load_dotenv(_API_ENV)
 load_dotenv()
+
+
+def _parse_cors_origins(raw: str) -> tuple[str, ...]:
+    origins = tuple(origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip())
+    return origins or ("http://localhost:3000", "http://127.0.0.1:3000")
 
 DEFAULT_ALLOWED_EXTENSIONS: frozenset[str] = frozenset(
     {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".mpeg", ".json", ".txt"}
@@ -16,6 +28,11 @@ class Settings:
 
     app_name: str = os.getenv("APP_NAME", "GuruVaani Backend")
     api_v1_prefix: str = "/api/v1"
+    cors_origins: tuple[str, ...] = field(
+        default_factory=lambda: _parse_cors_origins(
+            os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+        )
+    )
 
     database_url: str = os.getenv("DATABASE_URL", "")
 

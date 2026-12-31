@@ -15,10 +15,6 @@ numpy
 scikit-learn
 
 
-#UI 
-streamlit>=1.40.0
-
-
 #Text Splitters
 langchain-text-splitters 
 langchain_experimental

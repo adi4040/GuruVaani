@@ -1,0 +1,21 @@
+{
+  "name": "guruvaani",
+  "private": true,
+  "packageManager": "pnpm@11.6.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "concurrently -n web,api -c cyan,yellow \"pnpm dev:web\" \"pnpm dev:api\"",
+    "dev:web": "pnpm --filter @guruvaani/web dev",
+    "dev:api": "node scripts/run-api.mjs dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test:api": "node scripts/run-api.mjs test",
+    "ui:add": "pnpm --filter @guruvaani/ui ui:add"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

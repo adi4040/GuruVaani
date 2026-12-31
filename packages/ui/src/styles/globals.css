@@ -1,0 +1,316 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  /* Core shadcn/ui semantic tokens mapped to GuruVaani Archival Sanctuary */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-container: var(--primary-container);
+  --color-on-primary-container: var(--on-primary-container);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-ochre: var(--ochre);
+  --color-on-ochre: var(--on-ochre);
+  --color-secondary-container: var(--secondary-container);
+  --color-on-secondary-container: var(--on-secondary-container);
+  --color-tertiary: var(--tertiary);
+  --color-on-tertiary: var(--on-tertiary);
+  --color-tertiary-container: var(--tertiary-container);
+  --color-on-tertiary-container: var(--on-tertiary-container);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-error-container: var(--error-container);
+  --color-on-error-container: var(--on-error-container);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+
+  /* Tonal parchment surface scale & outlines */
+  --color-surface: var(--surface);
+  --color-surface-dim: var(--surface-dim);
+  --color-surface-bright: var(--surface-bright);
+  --color-surface-container-lowest: var(--surface-container-lowest);
+  --color-surface-container-low: var(--surface-container-low);
+  --color-surface-container: var(--surface-container);
+  --color-surface-container-high: var(--surface-container-high);
+  --color-surface-container-highest: var(--surface-container-highest);
+  --color-surface-variant: var(--surface-variant);
+  --color-on-surface: var(--on-surface);
+  --color-on-surface-variant: var(--on-surface-variant);
+  --color-outline: var(--outline);
+  --color-outline-variant: var(--outline-variant);
+  --color-inverse-surface: var(--inverse-surface);
+  --color-inverse-on-surface: var(--inverse-on-surface);
+  --color-inverse-primary: var(--inverse-primary);
+  --color-scrim: var(--scrim);
+
+  /* Pipeline & lifecycle semantic token pairs (all 9 statuses) */
+  --color-state-pending: var(--state-pending);
+  --color-on-state-pending: var(--on-state-pending);
+  --color-state-pending-container: var(--state-pending-container);
+  --color-on-state-pending-container: var(--on-state-pending-container);
+
+  --color-state-active: var(--state-active);
+  --color-on-state-active: var(--on-state-active);
+  --color-state-active-container: var(--state-active-container);
+  --color-on-state-active-container: var(--on-state-active-container);
+
+  --color-state-ready: var(--state-ready);
+  --color-on-state-ready: var(--on-state-ready);
+  --color-state-ready-container: var(--state-ready-container);
+  --color-on-state-ready-container: var(--on-state-ready-container);
+
+  --color-state-success: var(--state-success);
+  --color-on-state-success: var(--on-state-success);
+  --color-state-success-container: var(--state-success-container);
+  --color-on-state-success-container: var(--on-state-success-container);
+
+  --color-state-failed: var(--state-failed);
+  --color-on-state-failed: var(--on-state-failed);
+  --color-state-failed-container: var(--state-failed-container);
+  --color-on-state-failed-container: var(--on-state-failed-container);
+
+  --color-state-aborted: var(--state-aborted);
+  --color-on-state-aborted: var(--on-state-aborted);
+  --color-state-aborted-container: var(--state-aborted-container);
+  --color-on-state-aborted-container: var(--on-state-aborted-container);
+
+  /* Shapes (sm: 4px, DEFAULT/md: 8px, lg: 12px, xl: 16px, 2xl: 24px) */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 8px);
+  --radius-2xl: calc(var(--radius) + 16px);
+
+  /* Typography with Devanagari script fallbacks */
+  --font-sans: var(--font-pt-sans), var(--font-noto-sans-devanagari), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-crimson-pro), var(--font-noto-serif-devanagari), ui-serif, Georgia, serif;
+  --font-mono: var(--font-spline-sans-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Motion timings */
+  --ease-archival-enter: cubic-bezier(0.2, 0, 0, 1);
+  --ease-archival-exit: cubic-bezier(0.3, 0, 1, 1);
+}
+
+:root {
+  --radius: 0.5rem;
+
+  /* Brand & accent */
+  --primary: #6e2517;
+  --primary-foreground: #ffffff;
+  --primary-container: #8c3b2b;
+  --on-primary-container: #ffb7a9;
+
+  /* Tonal parchment surfaces & shadcn compatibility */
+  --background: #fff8f3;
+  --foreground: #201b13;
+  --card: #ffffff;
+  --card-foreground: #201b13;
+  --popover: #ffffff;
+  --popover-foreground: #201b13;
+  --secondary: #f7ecdf;
+  --secondary-foreground: #201b13;
+  --ochre: #7a5828;
+  --on-ochre: #ffffff;
+  --secondary-container: #ffcf94;
+  --on-secondary-container: #795727;
+  --tertiary: #2f4234;
+  --on-tertiary: #ffffff;
+  --tertiary-container: #46594a;
+  --on-tertiary-container: #b9cfbc;
+  --muted: #f2e7d9;
+  --muted-foreground: #55423f;
+  --accent: #fdf2e4;
+  --accent-foreground: #201b13;
+  --destructive: #ad3030;
+  --destructive-foreground: #ffffff;
+  --error-container: #ffdad7;
+  --on-error-container: #8c171b;
+  --border: #dbc1bc;
+  --input: #dbc1bc;
+  --ring: #6e2517;
+  --sidebar: #fdf2e4;
+  --sidebar-foreground: #201b13;
+  --sidebar-border: #dbc1bc;
+
+  /* Exact Archival Sanctuary surface hierarchy */
+  --surface: #fff8f3;
+  --surface-dim: #e3d8cb;
+  --surface-bright: #fff8f3;
+  --surface-container-lowest: #ffffff;
+  --surface-container-low: #fdf2e4;
+  --surface-container: #f7ecdf;
+  --surface-container-high: #f2e7d9;
+  --surface-container-highest: #ece1d3;
+  --surface-variant: #f8dcd7;
+  --on-surface: #201b13;
+  --on-surface-variant: #55423f;
+  --outline: #88726e;
+  --outline-variant: #dbc1bc;
+  --inverse-surface: #353027;
+  --inverse-on-surface: #faefe1;
+  --inverse-primary: #ffb4a5;
+  --scrim: #000000;
+
+  /* Pipeline semantic tokens (light) */
+  --state-pending: #5a534b;
+  --on-state-pending: #ffffff;
+  --state-pending-container: #eae3da;
+  --on-state-pending-container: #26211c;
+
+  --state-active: #00629e;
+  --on-state-active: #ffffff;
+  --state-active-container: #cfe5ff;
+  --on-state-active-container: #001d34;
+
+  --state-ready: #815600;
+  --on-state-ready: #ffffff;
+  --state-ready-container: #ffddb1;
+  --on-state-ready-container: #291800;
+
+  --state-success: #006c44;
+  --on-state-success: #ffffff;
+  --state-success-container: #d1f4df;
+  --on-state-success-container: #002112;
+
+  --state-failed: #b02d2c;
+  --on-state-failed: #ffffff;
+  --state-failed-container: #ffdad6;
+  --on-state-failed-container: #410003;
+
+  --state-aborted: #5e5260;
+  --on-state-aborted: #ffffff;
+  --state-aborted-container: #e9e2eb;
+  --on-state-aborted-container: #2b212d;
+}
+
+.dark {
+  /* Brand & accent */
+  --primary: #ffb4a5;
+  --primary-foreground: #5d180b;
+  --primary-container: #8c3b2b;
+  --on-primary-container: #ffb7a9;
+
+  /* Tonal parchment dark surfaces & shadcn compatibility */
+  --background: #17130b;
+  --foreground: #ece1d3;
+  --card: #120e07;
+  --card-foreground: #ece1d3;
+  --popover: #241f17;
+  --popover-foreground: #ece1d3;
+  --secondary: #241f17;
+  --secondary-foreground: #ece1d3;
+  --ochre: #edbf85;
+  --on-ochre: #462b00;
+  --secondary-container: #604012;
+  --on-secondary-container: #daad75;
+  --tertiary: #b7ccb9;
+  --on-tertiary: #233427;
+  --tertiary-container: #46594a;
+  --on-tertiary-container: #b9cfbc;
+  --muted: #2f2920;
+  --muted-foreground: #dbc1bc;
+  --accent: #2f2920;
+  --accent-foreground: #ece1d3;
+  --destructive: #ffb3ad;
+  --destructive-foreground: #68000a;
+  --error-container: #8c171b;
+  --on-error-container: #ffdad7;
+  --border: #55423f;
+  --input: #55423f;
+  --ring: #ffb4a5;
+  --sidebar: #201b13;
+  --sidebar-foreground: #ece1d3;
+  --sidebar-border: #55423f;
+
+  /* Exact Archival Sanctuary dark surface hierarchy */
+  --surface: #17130b;
+  --surface-dim: #17130b;
+  --surface-bright: #3e382f;
+  --surface-container-lowest: #120e07;
+  --surface-container-low: #201b13;
+  --surface-container: #241f17;
+  --surface-container-high: #2f2920;
+  --surface-container-highest: #3a342b;
+  --surface-variant: #55423f;
+  --on-surface: #ece1d3;
+  --on-surface-variant: #dbc1bc;
+  --outline: #a38b87;
+  --outline-variant: #55423f;
+  --inverse-surface: #ece1d3;
+  --inverse-on-surface: #353027;
+  --inverse-primary: #994534;
+  --scrim: #000000;
+
+  /* Pipeline semantic tokens (dark) */
+  --state-pending: #cfc6bc;
+  --on-state-pending: #26211c;
+  --state-pending-container: #3b352e;
+  --on-state-pending-container: #eae3da;
+
+  --state-active: #9acbff;
+  --on-state-active: #003355;
+  --state-active-container: #004a79;
+  --on-state-active-container: #cfe5ff;
+
+  --state-ready: #ffba4b;
+  --on-state-ready: #442b00;
+  --state-ready-container: #624000;
+  --on-state-ready-container: #ffddb1;
+
+  --state-success: #74daa3;
+  --on-state-success: #003821;
+  --state-success-container: #005232;
+  --on-state-success-container: #d1f4df;
+
+  --state-failed: #ffb3ad;
+  --on-state-failed: #680009;
+  --state-failed-container: #8e1217;
+  --on-state-failed-container: #ffdad6;
+
+  --state-aborted: #cfc4d1;
+  --on-state-aborted: #2b212d;
+  --state-aborted-container: #433846;
+  --on-state-aborted-container: #e9e2eb;
+}
+
+@layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
+
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground leading-relaxed antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

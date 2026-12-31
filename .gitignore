@@ -53,3 +53,14 @@ Thumbs.db
 uploads/*
 !uploads/.gitkeep
 
+# Node / pnpm / Next.js
+node_modules/
+.pnpm-store/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+package-lock.json
+yarn.lock
+
